@@ -66,8 +66,9 @@ asserts each firmware PEM fits its fixed slot and that every cert verifies under
   `ca.key` never leaves this machine.
 - `client.crt` + `client.key` — the clock's identity (`CN=AlarmClock`), compiled into the firmware.
 - `ha.crt` + `ha.key` — Home Assistant's identity (`CN=home-assistant`).
-- `server.crt` + `server.key` — the broker's identity; `server.crt` carries `IP:<BROKER_IP>` as a
-  SAN so the clock accepts it when connecting by IP.
+- `server.crt` + `server.key` — the broker's identity; `server.crt` lists `<BROKER_IP>` in its SAN
+  twice, as an `IP:` entry and as a `DNS:` entry. The clock needs the `DNS:` form: with the `IP:`
+  entry alone it failed the handshake (`-0x2700`) on hardware.
 
 The CNs are the broker usernames that `mosquitto/acl` keys on — don't change one without the other.
 
@@ -170,8 +171,8 @@ Set an alarm to confirm the round trip, then re-read `app_cfg` (§1) and run
 
 | Symptom | Likely cause | Fix |
 | ------- | ------------ | --- |
-| `mbedtls_ssl_handshake returned -0x2700` (cert verify) | broker server cert SAN ≠ the IP the clock dials | regenerate `server.crt` with the right `BROKER_IP` (step 2), redeploy broker |
-| `--check-certs` fails, or the handshake fails on a previously-paired unit | provisioned cert in NVS (`download/Cert.dl`) overrides the patched slot | erase **only** the partition that failed the check: `nvs` → `esptool erase_region 0x9000 0x4000`; `app_cfg` → `esptool erase_region 0x10000 0x2000` (this also wipes the stored WiFi creds, alarms and timezone). Re-run §1 |
+| `mbedtls_ssl_handshake returned -0x2700` (cert verify) | the clock rejects the broker's server cert: its SAN lacks the dialled address as a `DNS:` entry (an `IP:` entry alone is not enough for this firmware), or names a different address | re-issue `server.crt` from the same CA with the address as both `IP:` and `DNS:` SAN entries (current `gen_certs.py` does this; see step 2) and restart the broker — no reflash needed |
+| `--check-certs` fails, or the handshake fails on a previously-paired unit | provisioned cert in NVS (`download/Cert.dl`) overrides the patched slot | erase **only** the partition that failed the check: `nvs` → `esptool erase_region 0x9000 0x4000`; `app_cfg` → `esptool erase_region 0x10000 0x2000` (this also wipes the stored WiFi creds, alarms and timezone — and, for `app_cfg`, the unit's serial number and vendor-assigned MAC in `key_app`, which is where the device ID comes from; it is **not** the chip's eFuse MAC. Keep a copy of `app_cfg` first; what ID the firmware falls back to without it is untested). Re-run §1 |
 | Clock never connects to WiFi | `app_cfg` erased / blank unit | app-free WiFi provisioning is an open item (see README); re-pairing with the vendor app re-installs an AWS cert (re-run §1 afterwards) |
 | Broker rejects the client | wrong/missing client cert | clock presents `client.crt`, HA presents `ha.crt`, both signed by your `ca.crt` |
 | Connected, but no state / commands ignored | ACL denies the topic | broker log shows `Denied PUBLISH` (add `log_type all` temporarily); CNs must be `AlarmClock` / `home-assistant` as in `mosquitto/acl` |

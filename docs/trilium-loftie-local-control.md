@@ -186,7 +186,8 @@ forks). Findings that make the patch **provably within spec**:
   the **subtopic is ignored** — the verb is a **key in the JSON body**, not the topic suffix. Scalar
   setters `nightLight`/`nightLightOn`/`volume` handled inline; everything else via `IOTGW_Json2State`.
   Corrected an earlier wrong guess: `snooze`/`dismiss`/`mute`/`unmute` are **string values of
-  `alarmControl`**, not their own topics. The `/state` JSON has **no `rssi`** field.
+  `alarmControl`**, not their own topics. (An earlier reading that `/state` has no `rssi` field was
+  wrong — the live state message includes `rssi`.)
 
 - **Endpoint sweep**: exactly the five URLs above; all five are neutralized by the patcher. Only
   remaining external egress is NTP — benign UDP time-sync, left intact.
@@ -199,8 +200,10 @@ curve**: a P-256 cert is ~550 B, a P-256 key ~230 B. `gen_certs.py` mints the wh
 Python `cryptography` (no `openssl`), all **EC P-256**, and asserts every PEM fits its slot and the
 chain verifies before writing. Mine came out **530 / 546 / 241 bytes** — comfortably inside.
 
-The server cert carries `subjectAltName = IP:<broker>` because the clock dials the broker **by IP**
-(Mosquitto on a Portainer host), and an IP needs an IP SAN to validate.
+The server cert carries the broker address in its `subjectAltName` because the clock dials the broker
+**by IP** (Mosquitto on a Portainer host). On hardware an `IP:` entry alone was rejected
+(`mbedtls_ssl_handshake returned -0x2700`); the cert also needs the same address as a `DNS:` entry,
+which `gen_certs.py` now adds.
 
 ## A.9 The patch, and verifying it independently
 
@@ -238,7 +241,7 @@ Findings from static analysis of stock `ota_0.bin`, with the local-control mitig
 | **H2** Hardcoded ip-api Pro key (`[REDACTED]`) | High | **Yes** — URL/key sinkholed; TZ still works from NVS |
 | **M1** WiFi creds plaintext in NVS + echoed to serial log | Medium | No (needs NVS encryption) — mitigate with an **isolated IoT VLAN**, don't share serial output |
 | **M2** No app-layer command authz/validation | Medium | **Yes** — the local broker's mutual-TLS + per-identity ACL (`mosquitto/acl`) become the authz gate; keep `restoreToDefault` out of automations |
-| **M3** BLE provisioning service stays active (unverified scope) | Medium | Partly — a re-provisioned cert fails closed against your CA; don't re-pair, re-run the NVS check |
+| **M3** BLE provisioning service stays active (seen starting at boot, unauthenticated) | Medium | Partly — a re-provisioned cert fails closed against your CA; don't re-pair, re-run the NVS check |
 | **L1** Residual NTP egress | Low/info | Left intact (benign) — optionally repoint to a LAN NTP server |
 
 > **Cert-precedence caveat (repeat, important for deployment):** the CA slot is always honored, but
@@ -311,8 +314,9 @@ asserts each firmware PEM fits its fixed slot and that every cert verifies under
   `ca.key` never leaves this machine.
 - `client.crt` + `client.key` — the clock's identity (`CN=AlarmClock`), compiled into the firmware.
 - `ha.crt` + `ha.key` — Home Assistant's identity (`CN=home-assistant`).
-- `server.crt` + `server.key` — the broker's identity; `server.crt` carries `IP:<BROKER_IP>` as a
-  SAN so the clock accepts it when connecting by IP.
+- `server.crt` + `server.key` — the broker's identity; `server.crt` lists `<BROKER_IP>` in its SAN
+  twice, as an `IP:` entry and as a `DNS:` entry. The clock needs the `DNS:` form: with the `IP:`
+  entry alone it failed the handshake (`-0x2700`) on hardware.
 
 The CNs are the broker usernames that `mosquitto/acl` keys on — don't change one without the other.
 
@@ -415,8 +419,8 @@ Set an alarm to confirm the round trip, then re-read `app_cfg` (B.1) and run
 
 | Symptom | Likely cause | Fix |
 | ------- | ------------ | --- |
-| `mbedtls_ssl_handshake returned -0x2700` (cert verify) | broker server cert SAN ≠ the IP the clock dials | regenerate `server.crt` with the right `BROKER_IP` (B.2), redeploy broker |
-| `--check-certs` fails, or the handshake fails on a previously-paired unit | provisioned cert in NVS (`download/Cert.dl`) overrides the patched slot | erase **only** the partition that failed the check: `nvs` → `esptool erase_region 0x9000 0x4000`; `app_cfg` → `esptool erase_region 0x10000 0x2000` (this also wipes the stored WiFi creds, alarms and timezone). Re-run B.1 |
+| `mbedtls_ssl_handshake returned -0x2700` (cert verify) | the clock rejects the broker's server cert: its SAN lacks the dialled address as a `DNS:` entry (an `IP:` entry alone is not enough for this firmware), or names a different address | re-issue `server.crt` from the same CA with the address as both `IP:` and `DNS:` SAN entries (current `gen_certs.py` does this; see B.2) and restart the broker — no reflash needed |
+| `--check-certs` fails, or the handshake fails on a previously-paired unit | provisioned cert in NVS (`download/Cert.dl`) overrides the patched slot | erase **only** the partition that failed the check: `nvs` → `esptool erase_region 0x9000 0x4000`; `app_cfg` → `esptool erase_region 0x10000 0x2000` (this also wipes the stored WiFi creds, alarms and timezone — and, for `app_cfg`, the unit's serial number and vendor-assigned MAC in `key_app`, which is where the device ID comes from; it is **not** the chip's eFuse MAC. Keep a copy of `app_cfg` first; what ID the firmware falls back to without it is untested). Re-run B.1 |
 | Clock never connects to WiFi | `app_cfg` erased / blank unit | app-free WiFi provisioning is an open item (see README); re-pairing with the vendor app re-installs an AWS cert (re-run B.1 afterwards) |
 | Broker rejects the client | wrong/missing client cert | clock presents `client.crt`, HA presents `ha.crt`, both signed by your `ca.crt` |
 | Connected, but no state / commands ignored | ACL denies the topic | broker log shows `Denied PUBLISH` (add `log_type all` temporarily); CNs must be `AlarmClock` / `home-assistant` as in `mosquitto/acl` |
@@ -499,8 +503,8 @@ mosquitto_pub -h $H -t "/devices/$ID/commands/alarmControl" $TLS -m '{"alarmCont
 `nightLight`, `nightLightOn`, `screenBrightness`, `24HourMode`, `sleepTimerMins`, `AP_MAC`, `MAC`,
 `serialNumber`, `certVer`, `timeZone`/`timeZoneString`, `guiColorIdx`/`guiColorCutomHex0..3`,
 `isAlarmMute`, SD-card status, `pairingCode*`, `beacon*`, `playlistInfos{}`, `audioPlayer{}`,
-`bedSignals[]`, `alarms[]`, `alarmSettings{}`, `alarmLogs[]`, plus `feature*` flags. **No `rssi`** —
-don't build a WiFi-signal sensor.
+`bedSignals[]`, `alarms[]`, `alarmSettings{}`, `alarmLogs[]`, `rssi`, plus `feature*` flags. The state
+message is published when something changes — not periodically, and not retained.
 
 ---
 

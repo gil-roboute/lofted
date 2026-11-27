@@ -50,6 +50,21 @@ decoded `key_alarm` layout in `nvs_parse.py`. Other config-topic keys present in
 `wakeUpToneFolderIdx`/`wakeUpToneFileIdx`, `getUpToneFolderIdx`/`getUpToneFileIdx`,
 `sleepTimerMins`, `screenBrightness`, `24HourMode`, `isAlarmMute`.
 
+### How the clock applies an alarm list
+
+From decompiling the `alarms` handler (the replace behaviour has not yet been exercised on hardware):
+
+- **The list replaces the clock's whole alarm set.** It is not a merge: every existing alarm is removed
+  and the received ones are added. To change one alarm, send the full list with that one changed. A
+  list identical to what the clock already holds is a no-op; a list of **more than 25** is ignored.
+- Per alarm the parser reads `time` (`"6:20am"` / `"10:00pm"`), `isSet`, and — only when present as
+  numbers — `daysOfWeek`, `wakeUpToneFolderIdx`, `wakeUpToneFileIdx`, `getUpToneFolderIdx`,
+  `getUpToneFileIdx`, `volume`. Optional keys that are left out keep whatever was parsed into that
+  position last time, so send complete records.
+- The state message reports alarms as `{"time","daysOfWeek","isSet"}` sorted by time of day. It does
+  **not** report per-alarm tone or volume; the global `alarmSettings{}` is the closest source.
+- `daysOfWeek: 0` is a one-time alarm.
+
 ## Commands / config verbs (PROVEN by decompilation)
 
 All verbs are **top-level keys in one flat JSON object**, parsed by `AWS_receive_config_cb`
@@ -106,11 +121,12 @@ mosquitto_pub -h $H -t "/devices/$ID/commands/alarmControl" $TLS -m '{"alarmCont
 `SDCardError`/`SDCardFail`, `SDBlockSectorRatio`, `pairingCode`/`pairingCodeTime`,
 `beaconMajor`/`beaconMinor`/`beaconTxPower`, `playlistInfos{isDefault,ver,id,state}`,
 `audioPlayer{isMusicPlaying,path}` (path `Bluetooth` when on BT), `bedSignals[]`, `alarms[]`,
-`alarmSettings{}`, `alarmLogs[]`, plus the `feature*` flags.
+`alarmSettings{}`, `alarmLogs[]`, `rssi`, plus the `feature*` flags.
 
-> **There is no `rssi` field** — the firmware does not publish WiFi signal strength, so don't build
-> an RSSI sensor (it would never populate). Good HA sensors: `battery`, `BattCharge`, `pluggedIn`,
-> `volume`, `nightLight`, `nightLightOn` (all wired up in `../home-assistant/loftie.yaml`).
+> Seen on hardware: the state message **does** include `rssi` (an earlier version of this page said it
+> did not). The clock publishes state when something changes — not on a timer — and the message is
+> not retained, so a client that connects later sees nothing until the next change. Good HA sensors:
+> `battery`, `BattCharge`, `pluggedIn`, `rssi`, `volume`, `nightLight`, `nightLightOn`.
 
 ## Home Assistant
 

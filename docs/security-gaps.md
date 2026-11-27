@@ -129,15 +129,22 @@ topics at all. MQTT ACLs can't filter payloads, so whoever holds `ha.key` can st
 (C1); protect that key like a root credential. Keep destructive verbs (`restoreToDefault`) out of
 any always-on automation.
 
-## M3 — BLE provisioning service stays active  *(Medium, unverified)*
+## M3 — BLE provisioning service stays active  *(Medium)*
 
 The vendor app pairs the clock over BLE through an ESP provisioning service (seven
 characteristics; the app's own logs show it writing a WiFi config, an AWS IoT cert and private key,
 and a device UUID, then a `0x01` "store credentials" command). Patching does not remove this
 service. A provisioned cert lands in NVS and overrides the patched client cert (see the C3
 caveat), so the failure mode is the clock dropping off your broker, not someone else taking control
-of it — your CA stays the only trust anchor. Not yet verified: whether the service accepts writes
-outside an explicit pairing mode (e.g. a button hold) and whether it can change the WiFi network.
+of it — your CA stays the only trust anchor.
+
+Seen in the serial boot log of a patched unit (WiFi already configured, no button pressed): the
+firmware starts "BLE cert provisioning" by itself during boot, advertises as `Loftie_<MAC>`, sets
+protocomm security to `SECURITY_0` (no proof-of-possession), and registers endpoints for session, MAC,
+UUID, **certificate, private key, CA certificate** and status. So the service is reachable without an
+explicit pairing mode and without authentication. Still not verified: whether a pushed CA is ever
+used (the MQTT client's trust anchor is the compiled-in slot), and whether the service can change
+the WiFi network.
 
 **Mitigation:** don't re-pair with the vendor app after patching; re-run the §1 NVS check after any
 pairing, factory reset, or unexplained disconnect.

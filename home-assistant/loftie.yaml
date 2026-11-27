@@ -60,8 +60,8 @@ input_number:
 
 # ---------------------------------------------------------------------------
 # Read-only telemetry from /state. Keys below are the ACTUAL keys emitted by
-# IOTGW_State2Json (FUN_400f9b7c). Note: the firmware does NOT publish an `rssi`
-# field, so there is no WiFi-signal sensor here (it would never populate).
+# IOTGW_State2Json (FUN_400f9b7c). The clock publishes state only when something
+# changes (not on a timer, not retained), so these read "unknown" until it next reports.
 # ---------------------------------------------------------------------------
 mqtt:
   sensor:
@@ -78,6 +78,11 @@ mqtt:
       state_topic: "/devices/lXXXXXXXXXXXX/state"
       value_template: "{{ value_json.nightLight | default('unknown') }}"
       icon: mdi:lightbulb-night
+    - name: Loftie WiFi Signal
+      state_topic: "/devices/lXXXXXXXXXXXX/state"
+      value_template: "{{ value_json.rssi | default('unknown') }}"
+      unit_of_measurement: "dBm"
+      device_class: signal_strength
   binary_sensor:
     - name: Loftie Plugged In
       state_topic: "/devices/lXXXXXXXXXXXX/state"
@@ -149,6 +154,10 @@ script:
 # pushes the alarm whenever the enable toggle or the time helper changes.
 # daysOfWeek 127 = every day; bit0=Sun..bit6=Sat (62 = Mon-Fri).
 # ---------------------------------------------------------------------------
+# WARNING: the firmware REPLACES its whole alarm list with the list it receives. This
+# automation sends a one-alarm list, so it leaves the clock with ONLY this alarm and
+# removes any others. See "How the clock applies an alarm list" in
+# docs/mqtt-command-reference.md.
 automation:
   - alias: Set Loftie Alarm
     triggers:

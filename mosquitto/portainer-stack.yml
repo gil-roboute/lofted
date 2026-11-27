@@ -1,0 +1,28 @@
+# Portainer stack for the Loftie Mosquitto broker, with everything on the host under
+# /mnt/mosquitto (one bind mount). Portainer: Stacks -> Add stack -> Web editor -> paste.
+#
+# Put these on the host BEFORE deploying (Portainer's web editor cannot ship files):
+#
+#   /mnt/mosquitto/config/mosquitto.conf   <- mosquitto/mosquitto.conf
+#   /mnt/mosquitto/config/acl              <- mosquitto/acl
+#   /mnt/mosquitto/certs/ca.crt            <- certs/ca.crt
+#   /mnt/mosquitto/certs/server.crt        <- certs/server.crt
+#   /mnt/mosquitto/certs/server.key        <- certs/server.key   (private: use SFTP/scp, not plain FTP)
+#   /mnt/mosquitto/data/                   (empty; broker persistence)
+#   /mnt/mosquitto/log/                    (empty; mosquitto.log is written here)
+#
+# Never copy ca.key, client.key or ha.key to the broker host.
+#
+# Ownership: the image's entrypoint chowns everything under /mosquitto to the mosquitto
+# user (uid 1883) at start, so no manual chown is needed -- that is why this is a single
+# read-write mount rather than read-only config/cert mounts.
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    container_name: loftie-mosquitto
+    restart: unless-stopped
+    ports:
+      - "8883:8883"
+    volumes:
+      - /mnt/mosquitto:/mosquitto

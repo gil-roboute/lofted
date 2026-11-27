@@ -19,10 +19,16 @@ Everything is EC P-256: small enough to fit the firmware's fixed PEM slots
 where an RSA CA cert would overflow the 1187 B CA slot.
 
 The broker is reached by IP (Mosquitto on your Portainer host), so the SERVER cert
-carries `subjectAltName = IP:<BROKER_IP>`. That satisfies mbedTLS server-identity
-checking whether or not the firmware skips the CN check. Re-run with a different
-BROKER_IP (one edit) to re-issue the server cert; the CA + client material is
-IP-independent and need not change.
+carries the address twice in its subjectAltName: as `IP:<BROKER_IP>` for standard
+verifiers, and as `DNS:<BROKER_IP>` because the clock's mbedTLS only string-matches
+dNSName entries -- with the IP entry alone the clock fails the handshake with
+`mbedtls_ssl_handshake returned -0x2700` (seen on hardware, firmware 0010_2.4.0).
+Certs also carry subject/authority key identifiers so strict verifiers (e.g. the
+Python 3.13 `ssl` defaults) accept the chain.
+
+NOTE: every run mints a NEW CA and overwrites certs/, which means re-patching and
+re-flashing the clock. To change only the broker IP, re-issue server.crt from the
+existing ca.key instead.
 
 Usage:
   python3 gen_certs.py                 # uses the placeholder BROKER_IP below
@@ -102,8 +108,10 @@ def main():
             ),
             critical=True,
         )
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False)
         .sign(ca_key, hashes.SHA256())
     )
+    aki = x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key())
 
     # --- Clients (clock + Home Assistant), signed by CA ---------------------
     def client_cert(cn):
@@ -129,6 +137,8 @@ def main():
             .add_extension(
                 x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False
             )
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+            .add_extension(aki, critical=False)
             .sign(ca_key, hashes.SHA256())
         )
         return key, cert
@@ -137,7 +147,7 @@ def main():
     cl_key, cl = client_cert("AlarmClock")
     ha_key, ha = client_cert("home-assistant")
 
-    # --- Server (broker identity, IP SAN, signed by CA) -----------------------
+    # --- Server (broker identity, IP + DNS-form SAN, signed by CA) -----------------------
     sv_key = _key()
     sv = (
         x509.CertificateBuilder()
@@ -161,8 +171,12 @@ def main():
             x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False
         )
         .add_extension(
-            x509.SubjectAlternativeName([x509.IPAddress(ip)]), critical=False
+            # IP entry for standard verifiers; the same address as a dNSName for the clock.
+            x509.SubjectAlternativeName([x509.IPAddress(ip), x509.DNSName(BROKER_IP)]),
+            critical=False,
         )
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(sv_key.public_key()), critical=False)
+        .add_extension(aki, critical=False)
         .sign(ca_key, hashes.SHA256())
     )
 

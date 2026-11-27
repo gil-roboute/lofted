@@ -77,8 +77,8 @@ Confirmed in the live image (`Xtensa:LE:32:default`, entry `0x400818e0`) — det
   `/devices/<id>/config` **and** `/devices/<id>/commands/#`, and inbound data on either goes to the
   **same** flat-JSON parser — the **subtopic is ignored**, the verb must be a JSON key. Scalar
   setters `nightLight`/`nightLightOn`/`volume` are handled inline; everything else (alarms[],
-  `alarmControl` as a **string**, `setTime`, `restart`, …) by `IOTGW_Json2State`. The `/state` JSON
-  has **no `rssi`** field. Full table in `docs/mqtt-command-reference.md`.
+  `alarmControl` as a **string**, `setTime`, `restart`, …) by `IOTGW_Json2State`. Full table in
+  `docs/mqtt-command-reference.md`.
 - **Endpoint sweep**: the only outbound URLs are the broker, OTA `.bin`, two vendor sdcard asset
   URLs and ip-api — **all neutralized by `patch_this.py`**. The only remaining external egress is
   **NTP** (`pool.ntp.org`, `time.google/cloudflare.com`) — benign time-sync, optionally repointable

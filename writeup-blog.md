@@ -443,7 +443,8 @@ either topic goes to the same parser with the **subtopic ignored**. The verb has
 the JSON body*, not the topic suffix. So `{"volume":7}` works published anywhere the device is
 subscribed. (My earlier guess that `snooze`/`dismiss` were their own topics was wrong; they're string
 *values* of `alarmControl`.) The state publisher, `IOTGW_State2Json`, enumerated the telemetry keys —
-and notably has **no `rssi`** field, so I dropped that phantom sensor from the HA package.
+and I read it as having **no `rssi`** field, so I dropped that sensor from the HA package. (That
+reading was wrong: the live state message does carry `rssi`.)
 
 ## Closing every door: the endpoint sweep
 
@@ -464,8 +465,9 @@ elliptic curve: a P-256 cert is ~550 B. `gen_certs.py` mints the whole chain wit
 - a small CA → trust anchor, into the firmware **and** onto the broker,
 - a client cert/key (`CN=AlarmClock`) → into the firmware,
 - a second client cert/key (`CN=home-assistant`) → for Home Assistant,
-- a server cert carrying `subjectAltName = IP:<broker>` → onto the broker, because the clock dials
-  the broker by **IP** (Mosquitto on a Portainer host), and an IP needs an IP SAN to validate.
+- a server cert carrying the broker address in its `subjectAltName` → onto the broker, because the
+  clock dials the broker by **IP** (Mosquitto on a Portainer host). (On hardware an `IP:` entry alone
+  was rejected with `-0x2700`; the cert needs the address as a `DNS:` entry too.)
 
 The script asserts every PEM fits its slot and that the chain verifies before writing anything. Mine
 came out 530 / 546 / 241 bytes — comfortably inside every slot.

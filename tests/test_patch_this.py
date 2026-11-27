@@ -41,7 +41,9 @@ STR = [b"mqtts://abcdefgh123456-ats.iot.us-east-1.amazonaws.com:8883",
        b"https://abcdefghij0123456789x.byloftie.com/Loftie_EVT.bin",
        b"http://abcdefghij0123456789x.byloftie.com/sdcard/%s",
        b"https://pro.ip-api.com/line?key=SECRETKEY123&fields=timezone",
-       b"https://abcdefghij0123456789x.byloftie.com/sdcard/%s"]
+       b"https://abcdefghij0123456789x.byloftie.com/sdcard/",      # bare base, as in the real image
+       b"#%s Contact Loftie Support. #\n#%s  support@byloftie.com #"]  # UI text, not an endpoint
+SUPPORT = b"support@byloftie.com"
 
 
 def build(extra=b""):
@@ -91,11 +93,12 @@ img = open("fw_patched.bin", "rb").read()
 assert pt.verify_esp32_image(img) == (True, True, True)
 strs = [s for s in img.split(b"\x00") if b"://" in s]
 print("strings:", strs)
-assert b"http://assets.lan/sdcard/%s" in strs and b"https://assets.lan/sdcard/%s" in strs
+assert b"http://assets.lan/sdcard/%s" in strs and b"https://assets.lan/sdcard/" in strs
 assert b"mqtts://192.168.1.50:8883" in strs and b"https://ota.invalid/Loftie_EVT.bin" in strs
 assert b"https://tz.invalid/line?fields=timezone" in strs
+assert img.count(SUPPORT) == 1                    # display text is left untouched
 for t in (b"byloftie", b"amazonaws", b"ip-api", b"SECRETKEY"):
-    assert t not in img, t
+    assert t not in img.replace(SUPPORT, b""), t
 assert open("../certs/client.key", "rb").read() in img
 assert open("../certs/client.crt", "rb").read() in img
 assert open("../certs/ca.crt", "rb").read() in img
